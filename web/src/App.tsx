@@ -30,7 +30,7 @@ export default function App() {
   return (
     <>
       <header className="nav">
-        <a className="brand" href="#/"><BrandMark />ReelMimic</a>
+        <a className="brand" href="#/"><BrandMark />ReelReanimate</a>
         <span className="sp" />
         <button className="agents-cap" title="已連線的 AI 導演（點一下重新偵測）" disabled={agents === undefined} onClick={() => loadAgents(true)}>
           <span><i className={`dot ${agents === undefined ? '' : agents?.claude ? 'on' : 'bad'}`} /><span className="lbl">Claude Code</span></span>

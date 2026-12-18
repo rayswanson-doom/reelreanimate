@@ -1,4 +1,4 @@
-// Thin client for the ReelMimic server.
+// Thin client for the ReelReanimate server.
 import type { AgentStatus, Config, ProjectSummary, Quality, RoundKey, ServerEvent, Snapshot } from '../../shared/types.ts';
 import type { MessageMeta } from './types.ts';
 type Ok = { ok: true };
