@@ -1,0 +1,4 @@
+# Optional extras (not in the exe by default: large). Each script falls back when missing.
+scenedetect>=0.6   # scene cuts in analyze.py (falls back to a frame-difference detector)
+librosa>=0.10      # audio tension curves
+opencc-python-reimplemented>=0.1.7   # Traditional/Simplified lyric matching

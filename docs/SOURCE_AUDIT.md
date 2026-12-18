@@ -46,10 +46,10 @@ Also not in the brief: `.claude/harness/` (hooks, lib, tests) and `docs/COMPILER
 ## 2. Risks that affect the "no Node.js" requirement
 
 ### 2.1 The rendering engines are Node programs
-- Every 2D engine renders through `render.mjs`, which imports `puppeteer-core` and drives Chrome.
+- Every 2D engine renders through `render.py`, which imports `puppeteer-core` and drives Chrome.
 - `hf_frames.py` calls the `hyperframes` npm CLI (`npx hyperframes@0.8.80`).
 - Engine runtime code (`cast_rig.js`, `vector_rig/rig.js`, `src/*.js`) is browser JavaScript. It runs inside Chrome and does **not** need Node. It can be reused unchanged.
-- So the work is a Python replacement for `render.mjs` (launch Chrome, step the page timeline, capture frames, pipe to ffmpeg) and for `hyperframes snapshot/render`. That is a real re-implementation, not a transliteration.
+- So the work is a Python replacement for `render.py` (launch Chrome, step the page timeline, capture frames, pipe to ffmpeg) and for `hyperframes snapshot/render`. That is a real re-implementation, not a transliteration.
 
 ### 2.2 The pipeline is driven by an external agent CLI
 `agents/index.ts` spawns the `claude` or `codex` CLI, passes prompts through stdin, and the agents write the project files. The Python port can orchestrate this, but "building" shots still depends on a logged-in agent CLI or an API key.
@@ -71,7 +71,7 @@ The React UI can be compiled once with Node on a developer machine or CI and shi
 |---|---|---|
 | reelmimic core (`app/`, `video-clone/`, several engines) | MIT | Keep copyright notice. |
 | `hyperframes*`, `media-use`, `motion-graphics`, `music-to-video`, others | Apache-2.0, © HeyGen | Keep license and NOTICE; mark changes. |
-| `painted-animation`, `render.mjs` files | MIT (Tu Zhechen, John Heibel) | Keep `LICENSE` files. |
+| `painted-animation`, `render.py` files | MIT (Tu Zhechen, John Heibel) | Keep `LICENSE` files. |
 | Fonts | SIL OFL 1.1 | Keep with fonts. |
 | Remotion skills, Pixabay SFX | Not bundled upstream | Do not copy. |
 
@@ -82,7 +82,7 @@ The React UI can be compiled once with Node on a developer machine or CI and shi
 1. Copy `perception/`, `score/`, `optimize/`, `analyze.py`, `compare.py`, `fetch_assets.py`, `align_lyrics.py`, `timeline.py`, their tests, and the style Markdown files. Run the tests on Python 3.12.
 2. Port the server to FastAPI using the TS tests as the spec: `types`, `store`, `contract`, `jobs` state machine, `runner`, `agents`, then `preprod/production/review/final/turn/cast/prerender`, then routes and SSE.
 3. Build `src/runtime_bootstrap.py` (ffmpeg, ffprobe, yt-dlp, Chrome/Edge, agent CLI checks, `/api/doctor`).
-4. Replace `render.mjs` and `hyperframes snapshot` with a Python Chrome driver (CDP), reusing the in-page engine JavaScript.
+4. Replace `render.py` and `hyperframes snapshot` with a Python Chrome driver (CDP), reusing the in-page engine JavaScript.
 5. Build the React UI to static files and serve it from FastAPI.
 6. Add Claude workspace config, tests, PyInstaller spec, and a Windows CI build.
 
