@@ -45,7 +45,8 @@ def test_project_lifecycle_endpoints(client, monkeypatch):
     assert snap["job"]["id"] == pid and snap["quality"] == "fast"
     (jobs.dir_of(pid) / "x.txt").write_text("hello")
     assert client.get(f"/files/{pid}/x.txt").text == "hello"
-    assert client.get(f"/files/{pid}/../../x.txt").status_code in (404, 400)
+    assert client.get(f"/files/{pid}/%2e%2e/%2e%2e/x.txt").status_code == 404   # encoded dots: not normalised away by the client
+    assert client.get(f"/files/{pid}/..%2f..%2fjob.json").status_code == 404
     assert client.post(f"/api/projects/{pid}/quality", json={"quality": "zzz"}).status_code == 400
     assert client.post(f"/api/projects/{pid}/message", json={"text": ""}).status_code == 400
     assert client.post(f"/api/projects/{pid}/cancel").json()["ok"] is True

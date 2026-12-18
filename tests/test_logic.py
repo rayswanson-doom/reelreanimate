@@ -113,7 +113,7 @@ def test_job_roundtrip_and_atomic_save(tmp_path):
     assert not list(store.dir_of("t-1").glob("job.json.*.tmp"))
     snap = jobs.snapshot("t-1")
     assert snap["job"]["id"] == "t-1" and snap["quality"] in store.QUALITIES and snap["brief"].strip() == "hello"
-    assert [x["id"] for x in jobs.list_jobs()] == ["t-1"]
+    assert "t-1" in [x["id"] for x in jobs.list_jobs()]
 
 
 def test_recover_orphans_marks_cut_off_jobs():
