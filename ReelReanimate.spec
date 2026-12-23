@@ -28,7 +28,7 @@ for f in ("LICENSE", "THIRD_PARTY_NOTICES.md", "CLAUDE.md", "README.md"):
     if (ROOT / f).exists():
         datas.append((str(ROOT / f), "."))
 
-hidden = (collect_submodules("uvicorn") + collect_submodules("src") + ["multipart", "python_multipart", "scipy.ndimage", "scipy.signal", "scipy.stats", "scipy.spatial.distance", "cv2"])
+hidden = (collect_submodules("uvicorn") + collect_submodules("src") + ["multipart", "python_multipart", "scipy.ndimage", "scipy.signal", "scipy.stats", "scipy.spatial.distance", "scipy.signal", "numpy", "PIL", "cv2"])
 
 a = Analysis(
     ["launcher.py"], pathex=[str(ROOT)], datas=datas, hiddenimports=hidden, hookspath=[], runtime_hooks=[],

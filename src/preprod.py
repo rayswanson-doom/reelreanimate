@@ -9,8 +9,11 @@ import asyncio
 import os
 import re
 
+from . import style_presets
+from .diag import run_logged, store_detail
 from .paths import ROOT
 from .runner import aborted, spawn_tool
+from .runtime_bootstrap import tool_env
 from .store import SCRIPTS, chat, dir_of, disk_warning, load, log, python_cmd, read_json, set_stage, update
 from .turn import step, turn
 
@@ -22,31 +25,19 @@ async def analyze(job_id: str) -> bool:
     set_stage(job_id, "analyzing")
     log(job_id, {"type": "tool", "name": "analyze.py", "detail": ref["src"]})
     py = python_cmd()
-    try:
-        p = await spawn_tool(job_id, py[0], [*py[1:], str(SCRIPTS / "analyze.py"), src, "--out", str(d / "analysis")], cwd=str(ROOT),
-                             env={**os.environ, "PYTHONIOENCODING": "utf-8"})
-    except OSError as e:
-        set_stage(job_id, "error", failed="analyzing", error=f"{py[0]} could not be started ({e}). Run the prerequisites check (/api/doctor).")
-        return False
-
-    async def out() -> None:
-        assert p.stdout
-        async for raw in p.stdout:
-            for line in raw.decode("utf8", errors="replace").splitlines():
-                if line.strip():
-                    log(job_id, {"type": "text", "text": line})
-
-    async def err() -> None:
-        assert p.stderr
-        async for raw in p.stderr:
-            s = raw.decode("utf8", errors="replace")
-            if not re.search(r"Warning|warn\(", s, re.I):
-                log(job_id, {"type": "error", "text": s[:400]})
-    await asyncio.gather(out(), err())
-    code = await p.wait()
-    ok = code == 0 and (d / "analysis" / "report.json").exists()
+    env, overrides = tool_env()
+    tr = await run_logged(job_id, "analyze.py", py[0], [*py[1:], str(SCRIPTS / "analyze.py"), src, "--out", str(d / "analysis")],
+                          cwd=str(ROOT), env=env, overrides=overrides)
+    ok = tr.ok and (d / "analysis" / "report.json").exists()
     if not ok:
-        set_stage(job_id, "error", failed="analyzing", error="Cancelled" if aborted(job_id) else "analyze.py failed")
+        if aborted(job_id):
+            set_stage(job_id, "error", failed="analyzing", error="Cancelled")
+        else:
+            msg = tr.summary("analyze.py") if not tr.ok else "analyze.py finished but wrote no analysis/report.json"
+            store_detail(job_id, "analyze.py", tr)
+            set_stage(job_id, "error", failed="analyzing", error=msg)
+    else:
+        update(job_id, lambda j: j.update(errorDetail=None))
     return ok
 
 
@@ -63,6 +54,8 @@ STYLE_OUT = ["analysis/STYLE.md", "analysis/route.json", "analysis/peaks.json"] 
 async def from_style(job_id: str) -> None:
     if not await step(job_id, "styling", "style", {}, STYLE_OUT, "styled"):
         return
+    if style_presets.enforce_route(dir_of(job_id), load(job_id).get("stylePreset")):
+        chat(job_id, "system", "The director's engine choice was changed to match your style preset.")
     await pre_production(job_id)
 
 

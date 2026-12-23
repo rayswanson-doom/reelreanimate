@@ -22,27 +22,108 @@ Lessons baked in (each one broke a real run):
 import argparse, hashlib, json, os, re, shutil, subprocess, sys, collections
 
 ANALYZE_VERSION = 3   # bump when report.json gains fields, so cached analyses are redone
-CACHE = os.path.join(os.path.expanduser("~"), ".reelmimic", "cache", "analysis")
+CACHE = os.path.join(os.path.expanduser("~"), ".reelreanimate", "cache", "analysis")
 
-FFMPEG_FALLBACK = os.environ.get("FFMPEG_DIR", "")   # folder with ffmpeg/ffprobe when they are not on PATH
-if not shutil.which("ffmpeg") and FFMPEG_FALLBACK and os.path.isdir(FFMPEG_FALLBACK):
-    os.environ["PATH"] += os.pathsep + FFMPEG_FALLBACK
+FROZEN = bool(getattr(sys, "frozen", False))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+
+class AnalyzeError(Exception):
+    """An expected failure with a message the user can act on (printed as one structured line, then exit code 2)."""
+    def __init__(self, code, message, hint=""):
+        super().__init__(message); self.code, self.hint = code, hint
+
+
+def _bin_dirs():
+    d = [os.environ.get("FFMPEG_DIR", "")]
+    home = os.environ.get("REELREANIMATE_HOME") or (os.path.join(os.environ.get("LOCALAPPDATA", ""), "ReelReanimate") if os.name == "nt" else
+                                                     os.path.join(os.path.expanduser("~"), ".local", "share", "ReelReanimate"))
+    d += [os.path.join(home, "bin")]
+    if FROZEN: d += [os.path.join(os.path.dirname(sys.executable), "bin")]
+    return [x for x in d if x and os.path.isdir(x)]
+
+
+def tool(name, env_var=None):
+    """ffmpeg / ffprobe / yt-dlp: $FFMPEG_BINARY-style override, then PATH, then the app's bin folders."""
+    cand = os.environ.get(env_var or "")
+    if cand and os.path.isfile(cand): return cand
+    exe = name + (".exe" if os.name == "nt" else "")
+    found = shutil.which(name)
+    if found: return found
+    for d in _bin_dirs():
+        p = os.path.join(d, exe)
+        if os.path.isfile(p): return p
+    return None
+
+
+def need(name, env_var):
+    p = tool(name, env_var)
+    if not p:
+        raise AnalyzeError("tool_missing", f"{name} was not found (looked at ${env_var}, PATH and {', '.join(_bin_dirs()) or 'the app bin folder'})",
+                           "Open /api/doctor: the app downloads ffmpeg/ffprobe/yt-dlp on first start when it is online.")
+    return p
+
+
+FFMPEG = FFPROBE = None
+
+
+def tools():
+    global FFMPEG, FFPROBE
+    FFMPEG, FFPROBE = need("ffmpeg", "FFMPEG_BINARY"), need("ffprobe", "FFPROBE_BINARY")
+
+
+def ascii_path(p):
+    """OpenCV cannot open non-ASCII paths on Windows: use the 8.3 short name, or a copy in an ASCII temp folder."""
+    try:
+        p.encode("ascii"); return p
+    except UnicodeEncodeError:
+        pass
+    if os.name == "nt":
+        try:
+            import ctypes
+            buf = ctypes.create_unicode_buffer(1024)
+            if ctypes.windll.kernel32.GetShortPathNameW(os.path.abspath(p), buf, 1024):
+                try: buf.value.encode("ascii"); return buf.value
+                except UnicodeEncodeError: pass
+        except Exception: pass
+    import tempfile
+    d = tempfile.mkdtemp(prefix="rr_", dir=os.environ.get("SYSTEMDRIVE", "C:") + os.sep if os.name == "nt" else None)
+    dst = os.path.join(d, "v" + os.path.splitext(p)[1]); shutil.copyfile(p, dst); return dst
+
+
+def open_video(path):
+    import cv2
+    cap = cv2.VideoCapture(ascii_path(path))
+    if not cap.isOpened():
+        raise AnalyzeError("video_unreadable", f"OpenCV could not open {path}", "The file may be corrupt or use a codec OpenCV lacks: re-encode it with `ffmpeg -i in.mkv -c:v libx264 out.mp4`.")
+    return cap
 
 
 def run(cmd, **kw):
-    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", **kw)
+    cmd = [FFMPEG if c == "ffmpeg" and FFMPEG else FFPROBE if c == "ffprobe" and FFPROBE else c for c in cmd[:1]] + list(cmd[1:])
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", **kw)
+    except OSError as e:
+        raise AnalyzeError("spawn_failed", f"could not start {cmd[0]}: {e}", "Check /api/doctor.")
 
 
 def probe(path):
     r = run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height,r_frame_rate,channels",
              "-of", "json", path])
-    j = json.loads(r.stdout)
+    try:
+        j = json.loads(r.stdout)
+        dur = float(j["format"]["duration"])
+    except (ValueError, KeyError):
+        raise AnalyzeError("probe_failed", f"ffprobe could not read {path} (exit {r.returncode})", (r.stderr or "")[-600:].strip() or "not a media file?")
+    if dur <= 0:
+        raise AnalyzeError("empty_video", f"{path} has zero duration", "Pick a clip that is at least a second long.")
     v = next((s for s in j["streams"] if s["codec_type"] == "video"), None)
     a = next((s for s in j["streams"] if s["codec_type"] == "audio"), None)
     fps = None
     if v and v.get("r_frame_rate") and v["r_frame_rate"] != "0/0":
         n, d = v["r_frame_rate"].split("/"); fps = round(float(n) / float(d), 3)
-    return {"duration": float(j["format"]["duration"]), "width": v and v["width"], "height": v and v["height"], "fps": fps,
+    return {"duration": dur, "width": v and v["width"], "height": v and v["height"], "fps": fps,
             "has_audio": a is not None, "channels": a and a.get("channels")}
 
 
@@ -52,13 +133,23 @@ def fetch(src, out):
         shutil.copyfile(src, dst); return dst
     # a URL: yt-dlp (the user is responsible for having the right to use the material)
     tmpl = os.path.join(out, "source.%(ext)s")
-    r = run([sys.executable, "-m", "yt_dlp", "-f", "bv*[height<=720]+ba/b[height<=720]/b", "--merge-output-format", "mp4",
+    yt = tool("yt-dlp", "YTDLP_BINARY")
+    if yt: base = [yt]
+    elif not FROZEN:
+        try:
+            import yt_dlp  # noqa: F401
+            base = [sys.executable, "-m", "yt_dlp"]
+        except ImportError: base = None
+    else: base = None
+    if not base:
+        raise AnalyzeError("tool_missing", "yt-dlp was not found, so the link cannot be downloaded", "Open /api/doctor (the app downloads yt-dlp on first start when online) or upload the video file instead.")
+    r = run([*base, "-f", "bv*[height<=720]+ba/b[height<=720]/b", "--merge-output-format", "mp4", "--ffmpeg-location", os.path.dirname(FFMPEG),
              "-o", tmpl, "--no-playlist", src])
     if r.returncode:
-        sys.exit("download failed:\n" + r.stderr[-2000:])
+        raise AnalyzeError("download_failed", f"yt-dlp failed (exit {r.returncode}) for {src}", (r.stderr or r.stdout)[-1500:].strip())
     for f in os.listdir(out):
         if f.startswith("source."): return os.path.join(out, f)
-    sys.exit("download produced no file")
+    raise AnalyzeError("download_failed", "yt-dlp finished but produced no file", (r.stdout or "")[-800:])
 
 
 def detect_crop(path, dur, w, h):
@@ -79,7 +170,7 @@ def ui_strip_crop(path, dur, w, h):
         import numpy as np, cv2
     except ImportError:
         return None
-    cap = cv2.VideoCapture(path); frames = []
+    cap = open_video(path); frames = []
     for k in range(12):
         cap.set(cv2.CAP_PROP_POS_MSEC, (k + .5) / 12 * dur * 1000)
         ok, f = cap.read()
@@ -109,18 +200,39 @@ def make_proxy(path, crop, out):
     return dst
 
 
-def shots(path):
+def shots_fallback(path, dur):
+    """No PySceneDetect in the exe: cut where the colour histogram jumps between frames sampled at 8 fps."""
+    import cv2, numpy as np
+    cap = open_video(path); fps = 8.0; prev = None; cuts = [0.0]; n = int(dur * fps)
+    for k in range(n):
+        cap.set(cv2.CAP_PROP_POS_MSEC, k / fps * 1000); ok, f = cap.read()
+        if not ok: continue
+        h = cv2.calcHist([cv2.resize(f, (64, 36))], [0, 1, 2], None, [8, 8, 8], [0, 256] * 3).flatten(); h /= (h.sum() + 1e-9)
+        if prev is not None and 0.5 * np.abs(h - prev).sum() > 0.45 and k / fps - cuts[-1] > 0.3: cuts.append(k / fps)
+        prev = h
+    cap.release()
+    cuts.append(dur)
+    return [[round(a, 3), round(b, 3)] for a, b in zip(cuts, cuts[1:])]
+
+
+def shots(path, dur=None):
+    """Always at least one shot spanning the clip (a static or very short clip has no cuts)."""
     try:
         from scenedetect import detect, ContentDetector
+        lst = detect(ascii_path(path), ContentDetector(threshold=22))
+        sec = lambda x: x.seconds if hasattr(type(x), "seconds") else x.get_seconds()
+        out = [[round(sec(a), 3), round(sec(b), 3)] for a, b in lst]
     except ImportError:
-        return []
-    lst = detect(path, ContentDetector(threshold=22))
-    sec = lambda x: x.seconds if hasattr(type(x), "seconds") else x.get_seconds()
-    return [[round(sec(a), 3), round(sec(b), 3)] for a, b in lst]
+        out = shots_fallback(path, dur) if dur else []
+    except Exception as e:
+        print("shots   scene detection failed, using the fallback:", e, file=sys.stderr)
+        out = shots_fallback(path, dur) if dur else []
+    if not out and dur: out = [[0.0, round(dur, 3)]]
+    return out
 
 
 def sheets(path, dur, cuts, out):
-    n = int(min(dur, 64)); cols = 8; rows = max(1, -(-n // cols))
+    n = max(1, int(min(dur, 64))); cols = 8; rows = max(1, -(-n // cols))
     run(["ffmpeg", "-v", "error", "-y", "-i", path, "-vf", f"fps={n / dur:.5f},scale=300:-2,tile={cols}x{rows}", "-frames:v", "1",
          os.path.join(out, "sheet_1fps.jpg")])
     if cuts:
@@ -129,7 +241,7 @@ def sheets(path, dur, cuts, out):
         except ImportError:
             return
         step = max(1, len(cuts) // 48); mids = [(a + b) / 2 for a, b in cuts][::step][:48]
-        cap = cv2.VideoCapture(path); tiles = []
+        cap = open_video(path); tiles = []
         for m in mids:
             cap.set(cv2.CAP_PROP_POS_MSEC, m * 1000); ok, f = cap.read()
             if ok:
@@ -147,7 +259,7 @@ def sheets(path, dur, cuts, out):
 def shot_details(path, cuts, dur):
     """Same as _shot_details_part over all shots, split across processes (seeking a long video is the slow part)."""
     spans = cuts or [[0.0, dur]]
-    n = min(8, max(1, (os.cpu_count() or 2) - 1), max(1, len(spans) // 12))
+    n = 1 if FROZEN else min(8, max(1, (os.cpu_count() or 2) - 1), max(1, len(spans) // 12))   # a pool cannot import __main__ under runpy
     if n <= 1: return _shot_details_part(path, spans, 0)
     from concurrent.futures import ProcessPoolExecutor
     size = -(-len(spans) // n); parts = [(path, spans[k:k + size], k) for k in range(0, len(spans), size)]
@@ -166,7 +278,7 @@ def _shot_details_part(path, spans, offset):
         import numpy as np, cv2
     except ImportError:
         return []
-    cap = cv2.VideoCapture(path); out = []
+    cap = open_video(path); out = []
     for i, (a, b) in enumerate(spans, offset):
         n = max(3, min(10, int((b - a) * 5))); ts = [a + (b - a) * (k + .5) / n for k in range(n)]
         grays, looks = [], []
@@ -216,10 +328,36 @@ def _shot_details_part(path, spans, offset):
     return out
 
 
+def fallback_grid(dur, bpm=120.0):
+    """No usable audio: a steady beat grid the plan can still cut to (the music, if any, comes from the user later)."""
+    step = 60.0 / bpm
+    return {"bpm": bpm, "beat_seconds": round(step, 4), "beats": [round(i * step, 3) for i in range(int(dur / step) + 1)],
+            "note": "assumed grid, not measured from audio"}
+
+
+def audio_safe(path, info, out):
+    """audio() must never take the whole analysis down: report why and hand back a fallback grid instead."""
+    try:
+        res = audio(path, info, out)
+    except Exception as e:
+        import traceback
+        print("audio   analysis failed, continuing without it:\n" + traceback.format_exc(limit=4), file=sys.stderr)
+        res = {"present": bool(info["has_audio"]), "silent": False, "error": f"{type(e).__name__}: {e}"}
+    if not res.get("present") or res.get("silent") or res.get("error"):
+        res["fallback"] = fallback_grid(info["duration"])
+    return res
+
+
+try:
+    import librosa
+except ImportError:   # the exe: librosa (numba) is not bundled
+    import audio_dsp as librosa
+
+
 def audio(path, info, out):
     """Pick a phase-safe channel mix, normalise, then measure tempo, beats and the densest 30 s windows."""
     if not info["has_audio"]: return {"present": False}
-    import numpy as np, librosa
+    import numpy as np
     raw = os.path.join(out, "_stereo.wav")
     run(["ffmpeg", "-v", "error", "-y", "-i", path, "-vn", "-ac", "2", "-ar", "22050", raw])
     y, sr = librosa.load(raw, sr=22050, mono=False)
@@ -265,7 +403,7 @@ def peak_candidates(y, sr, beats, n=3):
     loudness-flat and only gets fuller and busier at a chorus. A candidate is the sharpest rise from the 2 s before to
     the 1 s after, scored higher when a quieter stretch (the held breath) sits right before it; snapped to the nearest
     beat. Numbers only point: the director confirms by looking at the frames."""
-    import numpy as np, librosa
+    import numpy as np
     hop = sr // 4
     rms = librosa.feature.rms(y=y, frame_length=hop * 2, hop_length=hop)[0]
     onset = librosa.onset.onset_strength(y=y, sr=sr, hop_length=hop)
@@ -297,7 +435,7 @@ def flashes(path, dur):
     """Frames much brighter than the frames around them (white flash / impact frames) and the busiest cut stretch:
     references often mark their hit with a flash. 6 fps luminance, 64 px wide."""
     import numpy as np
-    r = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-vf", "fps=6,scale=64:36,format=gray", "-f", "rawvideo", "-"],
+    r = subprocess.run([FFMPEG or "ffmpeg", "-v", "error", "-i", path, "-vf", "fps=6,scale=64:36,format=gray", "-f", "rawvideo", "-"],
                        capture_output=True)
     a = np.frombuffer(r.stdout, np.uint8)
     if not len(a): return []
@@ -360,6 +498,7 @@ def summary(rep, out):
 
 
 def main():
+    tools()
     ap = argparse.ArgumentParser()
     ap.add_argument("src"); ap.add_argument("--out", required=True)
     ap.add_argument("--no-cache", action="store_true")
@@ -378,14 +517,14 @@ def main():
         crop = detect_crop(src, info["duration"], info["width"], info["height"]) or ui_strip_crop(src, info["duration"], info["width"], info["height"])
     vid = make_proxy(src, crop, a.out) if crop or info["duration"] > 120 else src
     from concurrent.futures import ThreadPoolExecutor
-    pool = ThreadPoolExecutor(1); aud = pool.submit(audio, src, info, a.out)   # audio (librosa) in parallel with the video work
-    cuts = shots(vid) if info["width"] else []
+    pool = ThreadPoolExecutor(1); aud = pool.submit(audio_safe, src, info, a.out)   # audio (librosa) in parallel with the video work
+    cuts = shots(vid, info["duration"]) if info["width"] else []
     lens = [b - a_ for a_, b in cuts]
     if info["width"]: sheets(vid, info["duration"], cuts, a.out)
     rep = {"source": os.path.basename(src), "input": a.src, "video": info, "crop": crop, "analysed": os.path.basename(vid),
            "shots": cuts, "pacing": {"count": len(cuts), "mean_shot_s": round(sum(lens) / len(lens), 2) if lens else None,
                                      "shortest_s": round(min(lens), 2) if lens else None, "longest_s": round(max(lens), 2) if lens else None},
-           "audio": aud.result(),
+           "audio": aud.result(), "diag": {"frozen": FROZEN, "ffmpeg": FFMPEG, "ffprobe": FFPROBE, "librosa": getattr(librosa, "__name__", "?")},
            "shot_details": shot_details(vid, cuts, info["duration"]) if info["width"] else []}
     if info["width"]: rep["flashes"] = flashes(vid, info["duration"])
     sd = rep["shot_details"]
@@ -408,5 +547,20 @@ def main():
     summary(rep, a.out)
 
 
+def _fail(code, message, hint="", tb=None):
+    """One machine-readable line (the server stores it) then the human text. Exit code 2 = expected failure, 1 = bug."""
+    print("ANALYZE_ERROR " + json.dumps({"code": code, "message": message, "hint": hint}, ensure_ascii=False), file=sys.stderr)
+    print(f"analyze.py: {message}" + (f"\n  hint: {hint}" if hint else ""), file=sys.stderr)
+    if tb: print(tb, file=sys.stderr)
+
+
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except AnalyzeError as e:
+        _fail(e.code, str(e), e.hint); sys.exit(2)
+    except SystemExit:
+        raise
+    except Exception as e:
+        import traceback
+        _fail("unexpected", f"{type(e).__name__}: {e}", "This is a bug: paste the log to the developers.", traceback.format_exc()); sys.exit(1)

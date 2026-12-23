@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import jobs as J
-from . import runtime_bootstrap
+from . import runtime_bootstrap, style_presets
 from .agents import create_agent_cache
 from .inputs import align_if_ready_with_notice, open_inputs, provide_input, save_lyrics, unwaive, waive
 from .paths import PROJECTS, VERSION, web_dir
@@ -108,6 +108,11 @@ async def doctor(refresh: str | None = None) -> dict:
     return await runtime_bootstrap.doctor(refresh == "1")
 
 
+@app.get("/api/style-presets")
+async def style_preset_list() -> list:
+    return style_presets.all_presets()
+
+
 @app.get("/api/config")
 async def config() -> dict:
     return CONFIG
@@ -121,7 +126,7 @@ async def projects() -> list:
 @app.post("/api/projects")
 async def create_project(request: Request, reference: UploadFile | None = File(None), inputs: list[UploadFile] = File(default=[]),
                          url: str = Form(""), brief: str = Form(""), agent: str = Form("claude"), title: str | None = Form(None),
-                         lang: str = Form("en"), quality: str = Form("")):
+                         lang: str = Form("en"), quality: str = Form(""), style_preset: str = Form("")):
     form = await request.form()
     ref = reference if reference is not None and getattr(reference, "filename", "") else None
     if not ref and not is_url(url):
@@ -130,6 +135,8 @@ async def create_project(request: Request, reference: UploadFile | None = File(N
         return err(f"That does not look like a video file. Upload one of: {' '.join(J.REFERENCE_EXTS)}")
     if agent not in ("claude", "codex"):
         return err("agent must be claude or codex")
+    if style_preset and not style_presets.get(style_preset):
+        return err("unknown style preset: " + style_preset)
     try:
         from .store import clean_rounds
         settings = {k: v for k, v in clean_rounds({k: form.get(k) for k in J.ROUND_KEYS}).items() if v is not None}
@@ -140,7 +147,7 @@ async def create_project(request: Request, reference: UploadFile | None = File(N
     kw: dict[str, Any] = {"quality": q} if q else {}
     suffix = Path(ref.filename).suffix.lower() if ref else ""
     job = J.create_job(id=job_id, title=J.project_title(title, brief, lang), agent=agent, brief=brief, lang=lang if lang in ("en", "zh-TW", "zh-CN") else "en",
-                       settings=settings, reference={"type": "file", "src": "inputs/reference" + (suffix or ".mp4")} if ref else {"type": "url", "src": url.strip()}, **kw)
+                       settings=settings, style_preset=style_preset or None, reference={"type": "file", "src": "inputs/reference" + (suffix or ".mp4")} if ref else {"type": "url", "src": url.strip()}, **kw)
     d = dir_of(job_id)
     if ref:
         await save_upload(ref, d / job["reference"]["src"])
@@ -283,6 +290,32 @@ async def quality(job_id: str, request: Request):
         return J.snapshot(job_id)
     except ValueError as e:
         return err(str(e))
+
+
+@app.post("/api/projects/{job_id}/style-preset")
+async def set_style_preset(job_id: str, request: Request):
+    """Apply (or clear with null) an instant style preset. Before the plan exists it just sets it; in plan review it replans."""
+    if not exists(job_id):
+        return err("no such project", 404)
+    if J.busy(job_id) and load(job_id)["stage"] not in J.PRE_PLAN:
+        return err(BUSY_MSG, 409)
+    preset = (await body_of(request)).get("preset") or None
+    try:
+        await asyncio.wait_for(asyncio.shield(_start_preset(job_id, preset)), 5)
+    except asyncio.TimeoutError:
+        pass   # a replan was started and keeps running; progress arrives over /events
+    except J.PresetNotAllowed as e:
+        return err(str(e), 409)
+    except ValueError as e:
+        return err(str(e))
+    return J.snapshot(job_id)
+
+
+def _start_preset(job_id: str, preset: str | None) -> "asyncio.Future":
+    f = asyncio.ensure_future(J.apply_preset(job_id, preset))
+    _tasks.add(f)
+    f.add_done_callback(_tasks.discard)
+    return f
 
 
 @app.post("/api/projects/{job_id}/cancel")

@@ -104,6 +104,21 @@ export interface Pipeline {
 
 export interface EngineSnapshot { engine: string; frozenAt: string; path: string }
 
+export type StylePresetId = 'anime' | 'roblox' | 'minecraft' | 'pubg' | 'pixar' | 'paper-cut';
+export interface StylePreset { id: StylePresetId; label: string; engine: string; medium: string; instant_prompt: string; palette_rules: string; camera_motion_rules: string; cpu_render_hints: string }
+
+export interface ToolDetail {
+  tool: string;
+  cmd: string[];
+  cwd: string | null;
+  env: Record<string, string>;
+  returncode: number | null;
+  spawnError?: string | null;
+  structured?: { code: string; message: string; hint?: string } | null;
+  stdoutTail: string;
+  stderrTail: string;
+}
+
 export interface Job {
   id: string;
   title: string;
@@ -111,10 +126,12 @@ export interface Job {
   lang: Lang;
   reference: Reference;
   settings: Partial<Rounds>;
+  stylePreset?: StylePresetId | null;
   quality?: Quality;   // missing on projects made before modes existed: they ran the 'fine' line
   stage: Stage;
   failed?: Stage | null;
   error?: string | null;
+  errorDetail?: ToolDetail | null;   // full record of a failed tool run (command, cwd, env overrides, exit code, stdout/stderr tails)
   sessionId: string | null;
   sessions: Record<string, string>;
   createdAt: string;
@@ -186,6 +203,7 @@ export interface ProjectSummary {
 // GET /api/projects/:id: everything the project page shows, read straight from the contract files.
 export interface Snapshot {
   job: Job;
+  stylePreset?: StylePresetId | null;
   brief: string | null;
   report: Record<string, unknown> | null;
   styleMd: string | null;

@@ -656,3 +656,6 @@ h1, h2, h3 { font-family: var(--font-display); margin: 0; letter-spacing: -.022e
 .rd-foot { display: flex; align-items: flex-end; gap: 10px; }
 .rd-foot .rd-note { flex: 1; }
 .rd-foot .btn { flex: none; }
+
+.style-chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 0; }
+.style-chips .tool-chip.on { background: var(--accent, #d97757); color: #fff; border-color: transparent; }

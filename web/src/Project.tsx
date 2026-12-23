@@ -1,3 +1,5 @@
+import { StyleChips } from './StyleChips.tsx';
+import type { StylePresetId } from '../../shared/types.ts';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { InputKind, Job, Pipeline as PipelineState, Quality, RequiredInput, RoundKey, Rounds, Stage } from '../../shared/types.ts';
@@ -196,6 +198,7 @@ function Plan({ s, file, job, onTag, onZoom }: { s: SnapshotView; file: FileUrl;
         <div className="list">{P.open_questions!.map((q, i) => <div key={i} className="li"><div className="li-ico accent"><I n="bubble" /></div><div className="grow">{q}</div>{review && <button className="btn sm plain" onClick={() => onTag({ q })}>回答</button>}</div>)}</div></section>}
 
       {(P.changelog || []).length > 1 && <div className="small faint" style={{ margin: '14px 4px 0' }}>修改紀錄：{P.changelog!.join(' → ')}</div>}
+      {(review || ['analyzing', 'styling', 'styled', 'planning', 'replanning'].includes(job.stage)) && <PresetBar id={job.id} value={job.stylePreset} />}
       {review && <Approve id={job.id} open={(s.requiredInputs || []).filter((r) => r.status === 'missing')} />}
     </div>
   );
@@ -306,6 +309,18 @@ function Lyrics({ id, s, editable }: { id: string; s: SnapshotView; editable: bo
     </div>
   );
 }
+function PresetBar({ id, value }: { id: string; value: StylePresetId | null | undefined }) {
+  const [err, setErr] = useState('');
+  const pick = async (p: StylePresetId | null) => { setErr(''); try { await api.setStylePreset(id, p); } catch (e) { setErr((e as Error).message); } };
+  return (
+    <section className="card fade-in">
+      <div className="small muted" style={{ marginBottom: 8 }}>Style preset: applies to every later step; in plan review it also redoes the plan in that style.</div>
+      <StyleChips value={value} onPick={pick} />
+      {err && <div className="small" style={{ color: 'var(--bad, #c0392b)', marginTop: 8 }}>{err}</div>}
+    </section>
+  );
+}
+
 function Approve({ id, open }: { id: string; open: RequiredInput[] }) {
   const [err, setErr] = useState(''), [busy, setBusy] = useState(false);
   const go = async () => { setErr(''); setBusy(true); try { await api.approve(id); } catch (e) { setErr((e as Error).message); } setBusy(false); };
@@ -321,6 +336,16 @@ function Approve({ id, open }: { id: string; open: RequiredInput[] }) {
 
 // ---------- error: say what happened in plain words, offer the next move ----------
 const STEP_NAME: Record<string, string> = { analyzing: '拆解參考片', styling: '判斷風格', planning: '寫企劃', replanning: '修改企劃', producing: '生產', revising: '修改成片', critiquing: '評審' };
+// the full record of a failed tool run (exact command, folder, env overrides, exit code and the real stdout/stderr tails)
+function detailText(job: Job): string {
+  const d = job.errorDetail, e = job.error || '';
+  if (!d) return e;
+  return [e, '', `tool:    ${d.tool}`, `exit:    ${d.returncode ?? 'did not start'}${d.spawnError ? ` (${d.spawnError})` : ''}`, `cwd:     ${d.cwd ?? ''}`, `command: ${d.cmd.join(' ')}`,
+    `env:     ${Object.entries(d.env || {}).map(([k, v]) => `${k}=${v}`).join('\n         ')}`,
+    d.structured ? `\nreason:  [${d.structured.code}] ${d.structured.message}${d.structured.hint ? `\nhint:    ${d.structured.hint}` : ''}` : '',
+    d.stderrTail ? `\n--- stderr (tail) ---\n${d.stderrTail}` : '', d.stdoutTail ? `\n--- stdout (tail) ---\n${d.stdoutTail}` : ''].filter((x) => x !== '').join('\n');
+}
+
 function ErrorCard({ id, job }: { id: string; job: Job }) {
   const [busy, setBusy] = useState(false), [open, setOpen] = useState(false);
   // the server writes errors in the project's language: match both
@@ -339,7 +364,7 @@ function ErrorCard({ id, job }: { id: string; job: Job }) {
           <button className="btn sm primary" disabled={busy} onClick={go}>{busy ? <span className="spin-ring" /> : <I n="play" />}{cancelled || restarted || limited ? '從這裡繼續' : '再試一次'}</button>
           {!cancelled && !restarted && e && <button className="btn sm plain" onClick={() => setOpen(!open)}>技術細節<I n="chev" className={`chev ${open ? 'open' : ''}`} /></button>}
         </div>
-        {open && <pre>{e}</pre>}
+        {open && <pre>{detailText(job)}</pre>}
       </div>
     </div>
   );

@@ -340,13 +340,41 @@ def _ffmpeg() -> str:
     return exe
 
 
+def post_filter(preset: str | None, fps: float) -> Callable[[bytes, float], bytes] | None:
+    """CPU style post-filter (src/style_engines) as bytes -> bytes for one JPEG frame, or None for no preset."""
+    if not preset:
+        return None
+    import io
+
+    from PIL import Image
+
+    from .style_engines import apply_frame, module_for
+    module_for(preset)   # fail early on a typo, before any frame is rendered
+
+    def run(jpeg: bytes, t: float) -> bytes:
+        img = apply_frame(preset, Image.open(io.BytesIO(jpeg)).convert("RGB"), t=t, fps=fps)
+        buf = io.BytesIO()
+        img.save(buf, "JPEG", quality=95)
+        return buf.getvalue()
+    return run
+
+
 def encode(project: str | os.PathLike, out: str = "out/video.mp4", fps: float = 24, audio: str | None = None,
-           frames_dir: str = FRAMES_DIR, log: Callable[[str], None] = print) -> Path:
-    """out/frames -> MP4 (libx264 CPU)."""
+           frames_dir: str = FRAMES_DIR, log: Callable[[str], None] = print, post: str | None = None) -> Path:
+    """out/frames -> MP4 (libx264 CPU). `post`: a style preset id; frames are filtered into <frames_dir>_post first (originals stay)."""
     proj = Path(project).resolve()
     audio = audio or audio_from_config(proj)
     if audio and not (proj / audio).exists() and not Path(audio).exists():
         raise FileNotFoundError(f"audio file not found: {audio}")
+    pf = post_filter(post, fps)
+    if pf:
+        src_dir, frames_dir = proj / frames_dir, frames_dir.rstrip("/\\") + "_post"
+        (proj / frames_dir).mkdir(parents=True, exist_ok=True)
+        done = 0
+        for i, f in enumerate(sorted(src_dir.glob("*.jpg"))):
+            (proj / frames_dir / f.name).write_bytes(pf(f.read_bytes(), i / fps))
+            done += 1
+        log(f"style post-filter '{post}' applied to {done} frames")
     n = len(list((proj / frames_dir).glob("*.jpg")))
     log(f"encoding {n} frames -> {out}" + (f" with {audio}" if audio else " - WARNING: no audio track (pass --audio or set PROJECT.audio)"))
     dst = proj / out
@@ -360,7 +388,7 @@ def encode(project: str | os.PathLike, out: str = "out/video.mp4", fps: float = 
     return dst
 
 
-def render_clip(r: Renderer, a: float | None, b: float | None, out: str, audio: str | None = None) -> Path:
+def render_clip(r: Renderer, a: float | None, b: float | None, out: str, audio: str | None = None, post: str | None = None) -> Path:
     """Straight to MP4 through ffmpeg's image2pipe (one worker)."""
     page = r.open_page()
     length = r.length_of(page)
@@ -376,10 +404,12 @@ def render_clip(r: Renderer, a: float | None, b: float | None, out: str, audio: 
     ff = subprocess.Popen(cmd, stdin=subprocess.PIPE, cwd=r.project)
     n = round((b - a) * r.fps)
     start = time.time()
+    pf = post_filter(post, r.fps)
     try:
         assert ff.stdin
         for i in range(n):
-            ff.stdin.write(r.frame_of(page, a + i / r.fps, "image/jpeg", 0.93))
+            jpg = r.frame_of(page, a + i / r.fps, "image/jpeg", 0.93)
+            ff.stdin.write(pf(jpg, a + i / r.fps) if pf else jpg)
             if i % 24 == 0 or i == n - 1:
                 r.log(f"frame {i + 1}/{n}  {(time.time() - start) / (i + 1) * 1000:.0f} ms/frame")
     finally:
@@ -486,7 +516,7 @@ def main(argv: list[str] | None = None) -> int:
     project = Path(args.get("project", ".")).resolve()
     fps = float(args.get("fps", 24))
     if args.get("encode"):
-        encode(project, args.get("out", "out/video.mp4"), fps, args.get("audio"))
+        encode(project, args.get("out", "out/video.mp4"), fps, args.get("audio"), post=args.get("post") or None)
         return 0
     if not any(args.get(k) for k in ("sheet", "strip", "stills", "png", "frames", "clip")):
         print("nothing to do: see the usage notes at the top of src/render.py")
@@ -531,7 +561,7 @@ def main(argv: list[str] | None = None) -> int:
                 render_frames(r, *rng, workers=workers, use_cache=not args.get("no-cache"))
             elif args.get("clip"):
                 a, b = rng if rng != (None, None) else (span(args["clip"]) if isinstance(args["clip"], str) else (None, None))
-                render_clip(r, a, b, args.get("out", "out/clip.mp4"), args.get("audio"))
+                render_clip(r, a, b, args.get("out", "out/clip.mp4"), args.get("audio"), post=args.get("post") or None)
     except (BrowserNotFound, FileNotFoundError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

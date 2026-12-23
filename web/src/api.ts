@@ -1,5 +1,5 @@
 // Thin client for the ReelReanimate server.
-import type { AgentStatus, Config, ProjectSummary, Quality, RoundKey, ServerEvent, Snapshot } from '../../shared/types.ts';
+import type { AgentStatus, Config, StylePreset, StylePresetId, ProjectSummary, Quality, RoundKey, ServerEvent, Snapshot } from '../../shared/types.ts';
 import type { MessageMeta } from './types.ts';
 type Ok = { ok: true };
 const j = async <T>(r: Response): Promise<T> => { const d: unknown = await r.json().catch(() => ({})); if (!r.ok) throw new Error((d as { error?: string }).error || r.statusText); return d as T; };
@@ -15,6 +15,8 @@ export const api = {
   lyrics: (id: string, text: string) => fetch(`/api/projects/${id}/lyrics`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) }).then(j<{ ok: boolean; aligned: boolean; report?: unknown }>),
   unwaive: (id: string, input: string) => fetch(`/api/projects/${id}/unwaive`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ input }) }).then(j<Snapshot>),
   waive: (id: string, input: string) => fetch(`/api/projects/${id}/waive`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ input }) }).then(j<Snapshot>),
+  stylePresets: () => fetch('/api/style-presets').then(j<StylePreset[]>),
+  setStylePreset: (id: string, preset: StylePresetId | null) => fetch(`/api/projects/${id}/style-preset`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ preset }) }).then(j<Snapshot>),
   config: () => fetch('/api/config').then(j<Config>),
   settings: (id: string, body: Partial<Record<RoundKey, number | ''>>) => fetch(`/api/projects/${id}/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(j<Snapshot>),
   quality: (id: string, quality: Quality) => fetch(`/api/projects/${id}/quality`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ quality }) }).then(j<Snapshot>),

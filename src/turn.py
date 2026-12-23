@@ -10,12 +10,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from . import style_presets
 from .agents import AgentResult, run_agent
 from .contract import check_file
 from .paths import ROOT
 from .prompts import PROMPTS, fix_format
 from .runner import signal_of
-from .store import CONFIG, chat, dir_of, list_files, load, log, mtime, quality_of, read_text, set_stage, update
+from .store import CONFIG, chat, dir_of, list_files, load, log, mtime, quality_of, read_json, read_text, set_stage, update
 
 # ---------- global agent slots (all projects share them) ----------
 # Reviews and fixes jump the queue: a defect is fixed while the builder still has it in mind, and nobody waits on a
@@ -86,7 +87,8 @@ async def turn(job_id: str, phase: str, vars_: dict[str, Any], must: list[str], 
     keeps its own conversation across its fix rounds). A failed turn says why."""
     j, d, cancel = load(job_id), dir_of(job_id), signal_of(job_id)
     p = {"dir": os.path.relpath(d, ROOT).replace("\\", "/"), "brief": read_text(d / "brief.md") or "",
-         "inputs": list_files(job_id, "inputs", "."), "config": CONFIG, "lang": j.get("lang") or "en", "quality": quality_of(j), **vars_}
+         "inputs": list_files(job_id, "inputs", "."), "config": CONFIG, "lang": j.get("lang") or "en", "quality": quality_of(j),
+         "preset_block": style_presets.prompt_block(j.get("stylePreset"), read_json(dir_of(job_id) / "analysis" / "report.json")), **vars_}
     before = [mtime(d / f) for f in must]
     sid = None if session == "fresh" else j.get("sessionId") if session == "director" else (j.get("sessions") or {}).get(session)
     label = who or ("reviewer" if session == "fresh" else session)

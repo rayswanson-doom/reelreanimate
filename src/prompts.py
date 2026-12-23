@@ -77,7 +77,8 @@ Read first: <<SKILL>>/SKILL.md (process and rules) and <<SKILL>>/CONTRACT.md (fi
 The Python command on this machine is `<<py>>`: wherever below (or in the skill documents) it says python, including `python render.py`, run it with that command instead.
 Do only the step named below in this turn, stop when done, and finish with a 3-6 line report in <<reply>> (do not paste whole files).<<extra>>
 <<RULES>>
-<<SPEED>>""", role=role, dir=p["dir"], SKILL=SKILL, py=py_command(), reply=reply, extra=extra, RULES=RULES, SPEED=SPEED)
+<<SPEED>><<preset>>""", role=role, dir=p["dir"], SKILL=SKILL, py=py_command(), reply=reply, extra=extra, RULES=RULES, SPEED=SPEED,
+        preset=("\n" + p["preset_block"]) if p.get("preset_block") else "")
 
 
 FRAMES = {

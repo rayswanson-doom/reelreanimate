@@ -13,6 +13,7 @@ from typing import Any
 
 from .runner import spawn_tool
 from .store import SCRIPTS, chat, dir_of, load, log, python_cmd, read_json, read_text, update
+from .runtime_bootstrap import tool_env
 from .paths import ROOT
 
 AUDIO_RX = re.compile(r"\.(mp3|m4a|wav|aac|flac|ogg|opus|mp4|mov|webm)$", re.I)
@@ -94,7 +95,7 @@ async def save_lyrics(job_id: str, text: str) -> dict[str, Any]:
     log(job_id, {"type": "tool", "name": "align_lyrics.py", "detail": f"timing: {song}"})
     py = python_cmd()
     try:
-        p = await spawn_tool(job_id, py[0], [*py[1:], *args], cwd=str(ROOT), env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+        p = await spawn_tool(job_id, py[0], [*py[1:], *args], cwd=str(ROOT), env=tool_env()[0])
         so, _ = await p.communicate()
     except OSError as e:
         log(job_id, {"type": "error", "text": f"Lyric timing failed: could not start Python ({e})"})

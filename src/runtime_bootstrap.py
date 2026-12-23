@@ -164,3 +164,23 @@ async def doctor(refresh: bool = False) -> dict[str, Any]:
         hints.append("No agent CLI found. Install the Claude Code CLI (`claude`) and sign in, then reload this page.")
     out["hints"] = hints
     return out
+
+
+def tool_env(base: dict[str, str] | None = None) -> tuple[dict[str, str], dict[str, str]]:
+    """Environment for a tool subprocess (analyze.py, align_lyrics.py, renders) -> (full env, just the overrides, for the log).
+
+    The app's bin folders go first on PATH, and FFMPEG_BINARY / FFPROBE_BINARY / YTDLP_BINARY point at the resolved files so
+    scripts do not depend on PATH lookup (a frozen exe started from Explorer has a minimal PATH)."""
+    env = dict(os.environ if base is None else base)
+    ov: dict[str, str] = {"PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
+    dirs = [str(d) for d in search_dirs() if d.is_dir()]
+    if dirs:
+        ov["PATH"] = os.pathsep.join(dirs + [env.get("PATH", "")])
+    for var, name in (("FFMPEG_BINARY", "ffmpeg"), ("FFPROBE_BINARY", "ffprobe"), ("YTDLP_BINARY", "yt-dlp")):
+        p = find_tool(name)
+        if p:
+            ov[var] = p
+    if FROZEN:
+        ov["REELREANIMATE_FROZEN"] = "1"
+    env.update(ov)
+    return env, {k: (v if k != "PATH" else v[:300] + ("..." if len(v) > 300 else "")) for k, v in ov.items()}

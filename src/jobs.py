@@ -27,6 +27,7 @@ from .paths import PROJECTS, ROOT
 from .preprod import flush_notes, from_analysis, from_style, pre_production
 from .prerender import stop_prerenders
 from .production import production
+from . import style_presets
 from .runner import active, run
 from .store import (DEFAULT_QUALITY, QUALITIES, ROUND_RANGE, WORK_STAGES, chat, clean_rounds, dir_of, disk_warning, jpath, list_files, load, now,
                     one_of, pipe, preset_rounds, quality_of, read_json, read_text, recent_log, rounds, save, update)
@@ -92,7 +93,7 @@ def snapshot(job_id: str) -> dict[str, Any]:
         "cast": {"sheets": lst("out/check/cast", r"sheet[^/]*\.(jpg|png)$")[:8], "review": read_json(d / "out/check/cast/review.json")},
         "shots": lst("out/check/shots", r"_sheet\.(jpg|png)$")[:60], "production": read_json(d / "build/production.json"),
         "lyrics": read_json(d / "analysis/lyrics/subs.json"), "requiredInputs": required_inputs(job_id, plan, job),
-        "rounds": {"values": rounds(job_id), "defaults": preset_rounds(quality_of(job)), **ROUND_RANGE}, "quality": quality_of(job), "inputs": lst("inputs", r".")}
+        "stylePreset": job.get("stylePreset"), "rounds": {"values": rounds(job_id), "defaults": preset_rounds(quality_of(job)), **ROUND_RANGE}, "quality": quality_of(job), "inputs": lst("inputs", r".")}
 
 
 def project_title(title: str | None, brief: str, lang: str = "en") -> str:
@@ -100,12 +101,13 @@ def project_title(title: str | None, brief: str, lang: str = "en") -> str:
     return name[:40]
 
 
-def create_job(*, id: str, title: str, agent: str, brief: str, reference: dict, lang: str = "en", settings: dict | None = None, quality: str = DEFAULT_QUALITY) -> dict:
+def create_job(*, id: str, title: str, agent: str, brief: str, reference: dict, lang: str = "en", settings: dict | None = None, quality: str = DEFAULT_QUALITY,
+               style_preset: str | None = None) -> dict:
     d = dir_of(id)
     (d / "inputs").mkdir(parents=True, exist_ok=True)
     (d / "analysis").mkdir(parents=True, exist_ok=True)
     (d / "brief.md").write_text(brief or "", encoding="utf8")
-    job = {"id": id, "title": title, "agent": agent, "lang": lang, "reference": reference, "settings": settings or {}, "quality": quality, "stage": "new",
+    job = {"id": id, "title": title, "agent": agent, "lang": lang, "reference": reference, "settings": settings or {}, "quality": quality, "stylePreset": style_preset, "stage": "new",
            "sessionId": None, "sessions": {}, "createdAt": now(), "chat": [], "log": [], "needs": [], "waived": [], "pipeline": {}}
     save(job)
     return job
@@ -367,3 +369,30 @@ async def accept_flow(job_id: str):
 
 def critique(job_id: str):
     return run(job_id, lambda: final_panel(job_id))
+
+
+APPLY_STAGES = PRE_PLAN + ["plan_review", "error"]   # before approval: after that the film is already being built
+
+
+class PresetNotAllowed(Exception):
+    code = 409
+
+
+async def apply_preset(job_id: str, preset_id: str | None):
+    """One-click preset at any point before approval. Sets it for every later agent prompt; when a plan already exists it is
+    replanned in that style (analysis/route.json is rewritten first so the engine matches)."""
+    if preset_id is not None and not style_presets.get(preset_id):
+        raise ValueError(f"unknown style preset: {preset_id}")
+    j = load(job_id)
+    if j["stage"] not in APPLY_STAGES or (j["stage"] == "error" and not one_of(j.get("failed"), "analyzing", "styling", "planning", "replanning")):
+        raise PresetNotAllowed("The style can only be changed before the plan is approved.")
+    update(job_id, lambda x: x.update(stylePreset=preset_id))
+    p = style_presets.get(preset_id)
+    if not p:
+        chat(job_id, "system", "Style preset cleared.")
+        return None
+    style_presets.enforce_route(dir_of(job_id), preset_id)
+    if j["stage"] == "plan_review":
+        return await message(job_id, f"Switch the whole film to the {p.label} style preset: {p.instant_prompt} Keep the story and the reference's timing.")
+    chat(job_id, "system", f"{p.label} style preset applied; the next steps will use it.")
+    return None

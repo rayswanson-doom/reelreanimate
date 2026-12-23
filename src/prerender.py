@@ -11,6 +11,7 @@ import os
 import re
 import time
 
+from .runtime_bootstrap import tool_env
 from .runner import kill_tree, spawn_tool
 from .store import dir_of, load, log, python_cmd, read_json
 
@@ -81,7 +82,7 @@ def prerender(job_id: str, chunk: dict) -> None:
         t0 = time.time()
         bin_, rest = resolve_command(argv)
         try:
-            p = await spawn_tool(job_id, bin_, rest, cwd=cwd, capture=False)
+            p = await spawn_tool(job_id, bin_, rest, cwd=cwd, env=tool_env()[0], capture=False)
         except OSError:
             log(job_id, {"type": "error", "text": f"Background render {chunk['id']}: failed to start (assembly will re-render)"})
             return
