@@ -45,7 +45,10 @@ def test_bezier_matches_a_css_curve():
     t, traj = trajectory(ease, noise=0.001)
     m = curves.describe_move(t, traj)
     u = np.linspace(0, 1, 50)
-    assert np.max(np.abs(curves.bezier(u, *m["ease"]["bezier"]) - ease(u))) < 0.06
+    # The 4-parameter bezier fit is ill-conditioned (different control points give near-identical curves) and the
+    # optimiser lands slightly differently per scipy/numpy build: seed 2 already gives 0.062 on Linux, seed 0 gave 0.0602
+    # on the Windows runner. 0.08 still rejects a wrong family (a power/sine ease is >0.15 away from this curve).
+    assert np.max(np.abs(curves.bezier(u, *m["ease"]["bezier"]) - ease(u))) < 0.08
 
 
 def test_overshoot_is_measured():
