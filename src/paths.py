@@ -5,6 +5,7 @@ copies the bundled skills into a per-user folder on first run (and again when th
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import sys
@@ -45,14 +46,36 @@ def web_dir() -> Path | None:
     return d if (d / "index.html").is_file() else None
 
 
-def _sync_skills(src: Path, dst: Path) -> None:
+def _signature(*roots: Path) -> str:
+    """Fingerprint of the bundled files (path, size, mtime): changes with every new build, stable within one."""
+    h = hashlib.sha1(VERSION.encode())
+    for root in roots:
+        if root.is_file():
+            st = root.stat(); h.update(f"{root.name}:{st.st_size}:{st.st_mtime_ns}".encode())
+        elif root.is_dir():
+            for f in sorted(root.rglob("*")):
+                if f.is_file() and "__pycache__" not in f.parts:
+                    st = f.stat(); h.update(f"{f.relative_to(root).as_posix()}:{st.st_size}:{st.st_mtime_ns}".encode())
+    return h.hexdigest()
+
+
+def _sync_skills(src: Path, dst: Path, extras: tuple[tuple[Path, Path], ...] = ()) -> None:
+    """Copy the bundled skills (and src/, CLAUDE.md) into the writable workspace, again whenever the build changed.
+    Keyed on a content fingerprint, not only VERSION, so a new exe never runs stale scripts from an older workspace."""
     marker = dst.parent / ".skills-version"
-    if marker.exists() and marker.read_text().strip() == VERSION and dst.exists():
+    sig = _signature(src, *(s for s, _ in extras))
+    if marker.exists() and marker.read_text().strip() == sig and dst.exists():
         return
-    if dst.exists():
-        shutil.rmtree(dst)
-    shutil.copytree(src, dst)
-    marker.write_text(VERSION)
+    for s, d in ((src, dst), *extras):
+        if not s.exists():
+            continue
+        if d.is_dir():
+            shutil.rmtree(d)
+        elif d.exists():
+            d.unlink()
+        d.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(s, d) if s.is_dir() else shutil.copy2(s, d)
+    marker.write_text(sig)
 
 
 def workspace() -> Path:
@@ -63,12 +86,8 @@ def workspace() -> Path:
     ws.mkdir(parents=True, exist_ok=True)
     skills_src = bundle_root() / ".claude" / "skills"
     if skills_src.is_dir() and ws != bundle_root():
-        _sync_skills(skills_src, ws / ".claude" / "skills")
-        for extra in ("src", "CLAUDE.md"):
-            s = bundle_root() / extra
-            d = ws / extra
-            if s.exists() and not d.exists():
-                shutil.copytree(s, d) if s.is_dir() else shutil.copy2(s, d)
+        _sync_skills(skills_src, ws / ".claude" / "skills",
+                     tuple((bundle_root() / e, ws / e) for e in ("src", "CLAUDE.md")))
     return ws
 
 

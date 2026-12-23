@@ -173,9 +173,10 @@ def tool_env(base: dict[str, str] | None = None) -> tuple[dict[str, str], dict[s
     scripts do not depend on PATH lookup (a frozen exe started from Explorer has a minimal PATH)."""
     env = dict(os.environ if base is None else base)
     ov: dict[str, str] = {"PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
-    dirs = [str(d) for d in search_dirs() if d.is_dir()]
+    dirs = list(dict.fromkeys(str(d) for d in search_dirs() if d.is_dir()))
     if dirs:
-        ov["PATH"] = os.pathsep.join(dirs + [env.get("PATH", "")])
+        have = {os.path.normcase(x) for x in env.get("PATH", "").split(os.pathsep)}
+        ov["PATH"] = os.pathsep.join(dirs + [x for x in env.get("PATH", "").split(os.pathsep) if x and os.path.normcase(x) not in {os.path.normcase(d) for d in dirs}])
     for var, name in (("FFMPEG_BINARY", "ffmpeg"), ("FFPROBE_BINARY", "ffprobe"), ("YTDLP_BINARY", "yt-dlp")):
         p = find_tool(name)
         if p:
