@@ -92,7 +92,7 @@ function Home({ agents }: { agents?: Partial<AgentStatus> }) {
 const ytId = (u: string) => (u.match(/(?:v=|youtu\.be\/|shorts\/|embed\/)([\w-]{11})/) || [])[1];
 function Composer({ agents }: { agents?: Partial<AgentStatus> }) {
   const [file, setFile] = useState<File | null>(null), [url, setUrl] = useState(''), [linkMode, setLinkMode] = useState(false);
-  const [preset, setPreset] = useState<StylePresetId | null>(null), [brief, setBrief] = useState(''), [agent, setAgent] = useState<AgentKind>('claude'), [inputs, setInputs] = useState<File[]>([]);
+  const [stylePick, setStylePick] = useState<StylePresetId | null>(null), [brief, setBrief] = useState(''), [agent, setAgent] = useState<AgentKind>('claude'), [inputs, setInputs] = useState<File[]>([]);
   const [drag, setDrag] = useState(false), [busy, setBusy] = useState(false), [err, setErr] = useState('');
   const [rounds, setRounds] = useState<RoundValues>({}), [roundsOpen, setRoundsOpen] = useState(false), [config, setConfig] = useState<Config | null>(null);
   const [quality, setQuality] = useState<Quality>(DEFAULT_QUALITY), [qualityOpen, setQualityOpen] = useState(false);
@@ -110,7 +110,7 @@ function Composer({ agents }: { agents?: Partial<AgentStatus> }) {
     if (!ok) return; setBusy(true); setErr('');
     const f = new FormData();
     if (file) f.append('reference', file); else f.append('url', url.trim());
-    f.append('brief', brief); f.append('agent', agent); f.append('quality', quality); f.append('lang', document.documentElement.lang || 'en'); if (preset) f.append('style_preset', preset);
+    f.append('brief', brief); f.append('agent', agent); f.append('quality', quality); f.append('lang', document.documentElement.lang || 'en'); if (stylePick) f.append("style_preset", stylePick);
     inputs.forEach((x) => f.append('inputs', x));
     customRounds.forEach(([k, v]) => f.append(k, String(v)));
     try { const { id } = await api.create(f); location.hash = `#/p/${id}`; } catch (e) { setErr((e as Error).message); setBusy(false); }
@@ -141,7 +141,7 @@ function Composer({ agents }: { agents?: Partial<AgentStatus> }) {
         <input ref={pick} type="file" accept="video/*" hidden onChange={(e) => { setVideo(e.target.files![0]); e.target.value = ''; }} />
         <AutoText minRows={3} placeholder="你想做什麼樣的影片？主題、長度、角色、想保留參考片的哪些地方…" value={brief} onChange={(e) => setBrief(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }} />
-        <StyleChips value={preset} onPick={setPreset} hint="Optional: pick a look in one click" />
+        <StyleChips value={stylePick} onPick={setStylePick} hint="Optional: pick a look in one click" />
         <div className="comp-bar">
           {file && <button className="tool-chip" onClick={() => pick.current!.click()}><I n="retry" />換影片</button>}
           {file && <button className="tool-chip" onClick={() => setFile(null)}><I n="x" />移除</button>}
